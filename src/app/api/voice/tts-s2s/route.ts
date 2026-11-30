@@ -1,6 +1,9 @@
 import { isAbortError } from "@/lib/abort-error";
 import { createLogger } from "@/lib/logger";
+import { prepareCoachTtsText } from "@/lib/prep/coach-tts-text";
+import { isGeminiVoiceSelected } from "@/lib/voice/relay-routing";
 import { NextResponse } from "next/server";
+import { isGeminiTtsConfigured, synthesizeGeminiSpeech } from "../../../../../server/gemini-tts";
 import {
     detectTtsSourceEncoding,
     isTtsAuthConfigured,
@@ -123,6 +126,47 @@ function toArrayBuffer(input: Uint8Array): ArrayBuffer {
   return out;
 }
 
+function redactGeminiKey(message: string): string {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  const text = key ? message.split(key).join("[redacted]") : message;
+  return text.replace(/([?&]key=)[^&\s]+/gi, "$1[redacted]");
+}
+
+/** Explicitly selected Gemini backend: errors are returned, never replaced by another voice. */
+async function respondWithGeminiSpeech(req: Request, rawText: string) {
+  if (!isGeminiTtsConfigured()) {
+    return NextResponse.json(
+      { error: "Gemini voice is selected but GEMINI_API_KEY is not configured" },
+      { status: 503 },
+    );
+  }
+  const text = prepareCoachTtsText(rawText);
+  if (!text) return NextResponse.json({ error: "Nothing to speak" }, { status: 400 });
+
+  const abort = new AbortController();
+  req.signal.addEventListener("abort", () => abort.abort(), { once: true });
+  try {
+    const startedAt = Date.now();
+    const speech = await synthesizeGeminiSpeech(text, abort.signal);
+    const body = speech.format === "wav" ? speech.audio : Buffer.from(s16leToWav(speech.audio, speech.sampleRate));
+    log.info(`Gemini TTS (${speech.model}): ${text.length} chars in, ${body.byteLength}B wav, ${Date.now() - startedAt}ms`);
+    return new Response(toArrayBuffer(new Uint8Array(body)), {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/wav",
+        "Cache-Control": "no-store",
+        "X-Aural-TTS-Format": "wav",
+        "X-Aural-TTS-Provider": speech.model,
+      },
+    });
+  } catch (err) {
+    if (abort.signal.aborted || isAbortError(err)) return new Response(null, { status: 499 });
+    const message = redactGeminiKey(err instanceof Error ? err.message : String(err));
+    log.error("Gemini TTS synthesis failed:", message);
+    return NextResponse.json({ error: `Gemini TTS failed: ${message.slice(0, 200)}` }, { status: 502 });
+  }
+}
+
 /**
  * POST /api/voice/tts-s2s
  *
@@ -143,6 +187,8 @@ export async function POST(req: Request) {
   if (!rawText) {
     return NextResponse.json({ error: "Missing text" }, { status: 400 });
   }
+
+  if (isGeminiVoiceSelected()) return respondWithGeminiSpeech(req, rawText);
 
   if (
     !isTtsAuthConfigured({

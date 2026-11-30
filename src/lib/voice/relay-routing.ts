@@ -1,4 +1,4 @@
-export type RelayKind = "voice" | "openai";
+export type RelayKind = "voice" | "openai" | "gemini";
 export type RelayPrimaryPreference = "auto" | RelayKind;
 
 export interface RelayTarget {
@@ -10,6 +10,7 @@ export interface RelayUrlOptions {
   language?: string;
   voiceRelayUrl?: string;
   openAiRelayUrl?: string;
+  geminiRelayUrl?: string;
   browserProtocol?: string;
   browserHost?: string;
   primaryPreference?: RelayPrimaryPreference;
@@ -70,6 +71,8 @@ const DEFAULT_VOICE_RELAY_PORT = "8766";
 const DEFAULT_OPENAI_RELAY_PORT = "8767";
 const DEFAULT_VOICE_RELAY_PATH = "/ws/voice";
 const DEFAULT_OPENAI_RELAY_PATH = "/ws/openai-voice";
+const DEFAULT_GEMINI_RELAY_PORT = "8768";
+const DEFAULT_GEMINI_RELAY_PATH = "/ws/gemini-live";
 const READY_STATE_OPEN = 1;
 
 export function isChineseVoiceLanguage(language?: string): boolean {
@@ -183,7 +186,30 @@ export function resolveRelayUrls(options: RelayUrlOptions): {
   return { voiceRelayUrl, openAiRelayUrl };
 }
 
+export function resolveGeminiRelayUrl(options: RelayUrlOptions): string {
+  const configured =
+    options.geminiRelayUrl || process.env.NEXT_PUBLIC_GEMINI_LIVE_RELAY_URL;
+  if (configured) return configured;
+  const sameOriginProxy =
+    !!options.browserProtocol &&
+    !!options.browserHost &&
+    !isLocalBrowserHost(options.browserHost);
+  return (
+    deriveUrlFromBrowser(
+      options.browserProtocol,
+      options.browserHost,
+      sameOriginProxy ? undefined : DEFAULT_GEMINI_RELAY_PORT,
+      DEFAULT_GEMINI_RELAY_PATH
+    ) || `ws://localhost:${DEFAULT_GEMINI_RELAY_PORT}`
+  );
+}
+
 export function buildRelayTargets(options: RelayUrlOptions): RelayTarget[] {
+  // Gemini Live is a cloud backend: it is used only when explicitly selected,
+  // and never added as a failover for (or fallen back to from) the local relays.
+  if (options.primaryPreference === "gemini") {
+    return [{ kind: "gemini", url: resolveGeminiRelayUrl(options) }];
+  }
   const { voiceRelayUrl, openAiRelayUrl } = resolveRelayUrls(options);
   if (options.primaryPreference === "voice") {
     return [
@@ -207,13 +233,22 @@ export function resolveRelayPrimaryPreference(
   value?: string | null,
 ): RelayPrimaryPreference {
   const normalized = value?.trim().toLowerCase();
-  if (normalized === "voice" || normalized === "openai") {
+  if (normalized === "voice" || normalized === "openai" || normalized === "gemini") {
     return normalized;
   }
   return "voice";
 }
 
+/** True when the Gemini Live cloud backend was explicitly selected for voice. */
+export function isGeminiVoiceSelected(): boolean {
+  return (
+    resolveRelayPrimaryPreference(process.env.NEXT_PUBLIC_VOICE_RELAY_PRIMARY) ===
+    "gemini"
+  );
+}
+
 export function relayDisplayName(kind: RelayKind): string {
+  if (kind === "gemini") return "Gemini Live relay";
   return kind === "voice" ? "voice relay" : "OpenAI voice relay";
 }
 

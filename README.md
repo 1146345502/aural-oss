@@ -550,7 +550,7 @@ Report generation uses a higher-capability model when OpenAI or Kimi is configur
 
 ## Voice Relay
 
-Aural supports real-time AI voice interviews via WebSocket relay servers. Two relay implementations are provided.
+Aural supports real-time AI voice interviews via WebSocket relay servers. Two relay implementations are provided, plus an optional cloud relay.
 
 The primary relay separates speech recognition, speech synthesis, and interviewer replies. **Seed remains the default recognition provider.** You can opt into either Qwen adapter without changing the Doubao TTS service or relay LLM. Azure OpenAI Realtime remains a separate backup relay.
 
@@ -614,6 +614,24 @@ npm run dev:openai-voice   # starts on port 8767
 **Required env vars:** `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT`
 
 > **Tip:** You can run both relays simultaneously. The frontend uses `NEXT_PUBLIC_VOICE_RELAY_PRIMARY` to choose the first relay and automatically falls back to the alternate relay if the primary cannot connect.
+
+### Optional cloud backend: Gemini Live (`server/gemini-live-relay.ts`)
+
+A speech-to-speech relay on the Gemini Live API for deployments without Doubao or Azure credentials. It is a **cloud** backend: microphone audio and interview content are sent to Google, so it is used only when you select it. It is never a failover for the other relays, and they never fall back to it.
+
+```bash
+npm run dev:gemini-live    # starts on 127.0.0.1:8768
+```
+
+```dotenv
+GEMINI_API_KEY=your-gemini-api-key        # server-side only
+NEXT_PUBLIC_VOICE_RELAY_PRIMARY=gemini
+NEXT_PUBLIC_GEMINI_LIVE_RELAY_URL=ws://localhost:8768
+# GEMINI_LIVE_MODEL=                      # default: newest stable Live model your key can use
+# GEMINI_LIVE_VOICE=                      # default: the model's voice
+```
+
+The Gemini Developer API bills separately from a Google AI Pro subscription, so the key needs API billing. The relay lists the models available to the key at startup and uses the newest stable Live model unless `GEMINI_LIVE_MODEL` is set. Set `GEMINI_LIVE_RELAY_HOST` to expose the relay beyond loopback behind a reverse proxy, and `GEMINI_LIVE_MAX_SESSIONS` (default 4) to cap concurrent sessions. Setup and connect are time-bounded: a stalled or failed upstream attempt is reported, and a session that arrives late is closed. Interrupted interviews reconnect with a resumable handle when Google supplies one, otherwise they restart from the conversation history and current question. Practice sessions use the same selection: coach audio comes from Gemini TTS through `/api/voice/tts-s2s` (`GEMINI_TTS_MODEL` and `GEMINI_TTS_VOICE` are optional) and spoken answers go through this relay. If upstream audio drops during a mic check, the relay closes that socket so the client can retry the same target; when retries are exhausted, recording stops and the error is shown instead of falling back to browser speech. Follow-up depth is enforced through the interviewer prompt only. Restart the dev app after changing `NEXT_PUBLIC_*` values.
 
 ---
 
@@ -691,6 +709,7 @@ curl -X POST http://localhost:3000/api/v1/interviews/{id}/publish \
 | `npm run test:functional` | Run Playwright-backed functional browser tests |
 | `npm run dev:voice` | Start primary voice relay (Seed or optional Qwen ASR, Doubao TTS) |
 | `npm run dev:openai-voice` | Start backup voice relay (Azure OpenAI) |
+| `npm run dev:gemini-live` | Start the optional Gemini Live cloud voice relay |
 | `npm run db:types` | Regenerate Supabase TypeScript types |
 
 ---

@@ -5,7 +5,11 @@ import {
     sanitizeTtsText,
 } from "@/lib/prep/coach-tts-text";
 import { SILENT_MP3_DATA_URL } from "@/lib/prep/silent-audio";
+import { toast } from "@/hooks/use-toast";
+import { isGeminiVoiceSelected } from "@/lib/voice/relay-routing";
 import { useCallback, useEffect, useRef, useState } from "react";
+
+const GEMINI_VOICE = isGeminiVoiceSelected();
 
 export type TtsSpeakingPhase = "idle" | "loading" | "playing";
 
@@ -288,7 +292,7 @@ export function useVolcengineTts(language?: string) {
       const timeoutId = setTimeout(() => {
         didTimeout = true;
         abort.abort();
-      }, 12000);
+      }, GEMINI_VOICE ? 30000 : 12000);
 
       try {
         const res = await fetch(
@@ -312,6 +316,13 @@ export function useVolcengineTts(language?: string) {
         if (generation !== speakGenRef.current) return;
 
         if (res.status === 204 || !res.ok) {
+          if (GEMINI_VOICE) {
+            const detail = await res
+              .json()
+              .then((body: { error?: unknown }) => (typeof body.error === "string" ? body.error : ""))
+              .catch(() => "");
+            throw new Error(detail || `TTS HTTP ${res.status}`);
+          }
           if (res.status === 502) {
             const used = speakWithBrowser(
               trimmed,
@@ -344,6 +355,7 @@ export function useVolcengineTts(language?: string) {
         if (generation !== speakGenRef.current) return;
 
         const useBrowser =
+          !GEMINI_VOICE &&
           err instanceof Error &&
           (err.message.includes("502") || err.message.includes("Empty TTS"));
 
@@ -357,6 +369,15 @@ export function useVolcengineTts(language?: string) {
           if (!used) setSpeakingPhase("idle");
         } else {
           console.warn("[useVolcengineTts] TTS failed", err);
+          if (GEMINI_VOICE) {
+            toast({
+              title: "Gemini voice unavailable",
+              description: didTimeout
+                ? "Gemini voice timed out. Browser speech fallback is disabled."
+                : err instanceof Error ? err.message : "Unable to play coach audio.",
+              variant: "destructive",
+            });
+          }
           setSpeakingPhase("idle");
         }
       } finally {
