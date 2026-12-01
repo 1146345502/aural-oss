@@ -6,10 +6,8 @@ import {
   Modality,
   StartSensitivity,
 } from "@google/genai";
-import { SIGNAL_QUESTION_CHANGE_TOOL } from "./interview-voice-shared";
+import { prematureTransitionReason, SIGNAL_QUESTION_CHANGE_TOOL } from "./interview-voice-shared";
 
-export const MIN_QUESTION_DWELL_MS = 15_000;
-export const MIN_WORDS_BEFORE_TRANSITION = 20;
 export const GEMINI_LIVE_INPUT_MIME = "audio/pcm;rate=16000";
 export const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 
@@ -276,18 +274,16 @@ export function evaluateQuestionChange(input: QuestionChangeInput): QuestionChan
     };
   }
 
-  const needsWordGuard = target > currentIndex && target < totalQuestions && !userRequested;
-  if (
-    target < totalQuestions &&
-    (!userHasSpoken ||
-      dwellMs < MIN_QUESTION_DWELL_MS ||
-      (needsWordGuard && wordsThisQuestion < MIN_WORDS_BEFORE_TRANSITION))
-  ) {
-    const reason = !userHasSpoken
-      ? "the participant has not spoken yet"
-      : needsWordGuard && wordsThisQuestion < MIN_WORDS_BEFORE_TRANSITION
-        ? `only ${wordsThisQuestion} word(s) from participant (minimum ${MIN_WORDS_BEFORE_TRANSITION})`
-        : `only ${Math.round(dwellMs / 1000)}s on this question (minimum ${MIN_QUESTION_DWELL_MS / 1000}s)`;
+  const reason = prematureTransitionReason({
+    target,
+    currentIndex,
+    totalQuestions,
+    userRequested,
+    userHasSpoken,
+    dwellMs,
+    wordsThisQuestion,
+  });
+  if (reason) {
     return {
       action: "reject",
       result: `Rejected: ${reason}. You MUST continue discussing question ${currentIndex + 1} and wait for a substantive response before calling signal_question_change. Do NOT verbally say you are moving to another question - the transition was blocked.`,

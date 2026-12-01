@@ -22,6 +22,8 @@ import {
   isUserPrevRequest,
   isUserSkipRequest,
   looksLikeFarewell,
+  MIN_WORDS_BEFORE_TRANSITION,
+  prematureTransitionReason,
   SIGNAL_QUESTION_CHANGE_TOOL,
 } from "./interview-voice-shared";
 import {
@@ -450,8 +452,6 @@ async function handleInterview(browserWs: WebSocket, ctx: InterviewContext) {
   const isZh = isChineseInterview(ctx);
   let currentQuestionIndex = ctx.startQuestionIndex ?? 0;
   let questionEnteredAt = Date.now();
-  const MIN_QUESTION_DWELL_MS = 15_000;
-  const MIN_WORDS_BEFORE_TRANSITION = 20;
   let userCommittedWordsThisQuestion = 0;
   const followUpBudget = maxFollowUpsForDepth(ctx.followUpDepth);
   /** Assistant turns the participant actually heard on the current question.
@@ -1351,14 +1351,16 @@ async function handleInterview(browserWs: WebSocket, ctx: InterviewContext) {
               // not enough time has passed, or insufficient words (forward only).
               // Backward transitions and explicit user requests bypass the word count guard.
               const dwellMs = Date.now() - questionEnteredAt;
-              const isForward = newIdx > currentQuestionIndex && newIdx < sortedQuestions.length;
-              const needsWordGuard = isForward && !userRequested;
-              if (newIdx < sortedQuestions.length && (lastUserInput === 0 || dwellMs < MIN_QUESTION_DWELL_MS || (needsWordGuard && userCommittedWordsThisQuestion < MIN_WORDS_BEFORE_TRANSITION))) {
-                const reason = lastUserInput === 0
-                  ? "the participant has not spoken yet"
-                  : (needsWordGuard && userCommittedWordsThisQuestion < MIN_WORDS_BEFORE_TRANSITION)
-                    ? `only ${userCommittedWordsThisQuestion} word(s) from participant (minimum ${MIN_WORDS_BEFORE_TRANSITION})`
-                    : `only ${Math.round(dwellMs / 1000)}s on this question (minimum ${MIN_QUESTION_DWELL_MS / 1000}s)`;
+              const reason = prematureTransitionReason({
+                target: newIdx,
+                currentIndex: currentQuestionIndex,
+                totalQuestions: sortedQuestions.length,
+                userRequested,
+                userHasSpoken: lastUserInput !== 0,
+                dwellMs,
+                wordsThisQuestion: userCommittedWordsThisQuestion,
+              });
+              if (reason) {
                 log.warn(`Rejected premature question change: ${reason}`);
                 pendingFunctionCalls.push({
                   callId: msg.call_id,

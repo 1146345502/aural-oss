@@ -254,6 +254,38 @@ When transitioning to a CODING or WHITEBOARD question:
 - When the participant asks you to look at the whiteboard, describe what you see and give feedback. Do NOT automatically start speaking when you receive a whiteboard image update — wait for the participant to address you.`;
 }
 
+export const MIN_QUESTION_DWELL_MS = 15_000;
+export const MIN_WORDS_BEFORE_TRANSITION = 20;
+
+export interface QuestionTransitionGuard {
+  target: number;
+  currentIndex: number;
+  totalQuestions: number;
+  userRequested: boolean;
+  userHasSpoken: boolean;
+  dwellMs: number;
+  wordsThisQuestion: number;
+}
+
+/**
+ * Why a model-driven question move must be blocked, or null to allow it.
+ * Ending the interview bypasses the guard; backward moves and explicit
+ * participant requests skip only the word check.
+ */
+export function prematureTransitionReason(input: QuestionTransitionGuard): string | null {
+  const { target, currentIndex, totalQuestions, userHasSpoken, dwellMs, wordsThisQuestion } = input;
+  if (target < totalQuestions) {
+    if (!userHasSpoken) return "the participant has not spoken yet";
+    if (target > currentIndex && !input.userRequested && wordsThisQuestion < MIN_WORDS_BEFORE_TRANSITION) {
+      return `only ${wordsThisQuestion} word(s) from participant (minimum ${MIN_WORDS_BEFORE_TRANSITION})`;
+    }
+    if (dwellMs < MIN_QUESTION_DWELL_MS) {
+      return `only ${Math.round(dwellMs / 1000)}s on this question (minimum ${MIN_QUESTION_DWELL_MS / 1000}s)`;
+    }
+  }
+  return null;
+}
+
 export const SIGNAL_QUESTION_CHANGE_TOOL = {
   name: "signal_question_change",
   description: "Signal that the interview should move to a different question. Call this ONLY when the current question has been substantively discussed (the participant gave a real, detailed answer — NOT a vague statement like 'I had many challenges'), or when the participant explicitly asks to skip/go back. Do NOT call this after a brief greeting or clarification like 'can you hear me'. After calling, naturally introduce the next question in your spoken response.",

@@ -6,7 +6,6 @@ import {
   evaluateQuestionChange,
   type GeminiLiveCallbacks,
   isUsableGeminiApiKey,
-  MIN_QUESTION_DWELL_MS,
   nextResumeHandle,
   openLiveSession,
   parseImageDataUrl,
@@ -16,6 +15,10 @@ import {
   pickTtsModel,
   type QuestionChangeInput,
 } from "../server/gemini-live-helpers";
+import {
+  MIN_QUESTION_DWELL_MS,
+  prematureTransitionReason,
+} from "../server/interview-voice-shared";
 
 const live = ["bidiGenerateContent"];
 
@@ -108,6 +111,70 @@ test("evaluateQuestionChange handles duplicate, out of range and final moves", (
   assert.equal(
     evaluateQuestionChange(changeInput({ currentIndex: 2, requestedIndex: 1, wordsThisQuestion: 0 })).action,
     "move",
+  );
+});
+
+function guardInput(overrides: Partial<Parameters<typeof prematureTransitionReason>[0]> = {}) {
+  return {
+    target: 1,
+    currentIndex: 0,
+    totalQuestions: 3,
+    userRequested: false,
+    userHasSpoken: true,
+    dwellMs: 15_000,
+    wordsThisQuestion: 20,
+    ...overrides,
+  };
+}
+
+test("prematureTransitionReason allows an answer exactly at the 15s / 20-word boundary", () => {
+  assert.equal(prematureTransitionReason(guardInput()), null);
+});
+
+test("prematureTransitionReason rejects one millisecond or one word short of the boundary", () => {
+  assert.match(
+    prematureTransitionReason(guardInput({ dwellMs: 14_999 })) ?? "",
+    /only 15s on this question/,
+  );
+  assert.match(
+    prematureTransitionReason(guardInput({ wordsThisQuestion: 19 })) ?? "",
+    /only 19 word\(s\) from participant/,
+  );
+});
+
+test("prematureTransitionReason blocks a transition before the participant speaks", () => {
+  assert.equal(
+    prematureTransitionReason(guardInput({ userHasSpoken: false })),
+    "the participant has not spoken yet",
+  );
+});
+
+test("prematureTransitionReason only skips the word check for requests and backward moves", () => {
+  assert.equal(prematureTransitionReason(guardInput({ userRequested: true, wordsThisQuestion: 0 })), null);
+  assert.equal(
+    prematureTransitionReason(guardInput({ target: 0, currentIndex: 2, wordsThisQuestion: 0, totalQuestions: 3 })),
+    null,
+  );
+  assert.equal(
+    prematureTransitionReason(guardInput({ userRequested: true, userHasSpoken: false })),
+    "the participant has not spoken yet",
+  );
+  assert.equal(
+    prematureTransitionReason(guardInput({ target: 0, currentIndex: 2, dwellMs: 1_000 })),
+    "only 1s on this question (minimum 15s)",
+  );
+});
+
+test("prematureTransitionReason bypasses the guard when ending the interview", () => {
+  assert.equal(
+    prematureTransitionReason(guardInput({
+      target: 3,
+      currentIndex: 2,
+      userHasSpoken: false,
+      dwellMs: 0,
+      wordsThisQuestion: 0,
+    })),
+    null,
   );
 });
 
