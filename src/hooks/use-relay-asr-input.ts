@@ -13,6 +13,7 @@ import {
 } from "@/lib/voice/mic-audio";
 import {
     buildRelayTargets,
+    isGeminiVoiceSelected,
     RelayConnector,
     resolveRelayPrimaryPreference,
 } from "@/lib/voice/relay-routing";
@@ -30,7 +31,9 @@ function extractAsrText(msg: Record<string, unknown>): string {
 function relayAsrAvailable(): boolean {
   return !!(
     process.env.NEXT_PUBLIC_VOICE_RELAY_URL ||
-    process.env.NEXT_PUBLIC_OPENAI_VOICE_RELAY_URL
+    process.env.NEXT_PUBLIC_OPENAI_VOICE_RELAY_URL ||
+    process.env.NEXT_PUBLIC_GEMINI_LIVE_RELAY_URL ||
+    isGeminiVoiceSelected()
   );
 }
 
@@ -42,12 +45,15 @@ export function useRelayAsrInput({
   onTranscript,
   sharedStream,
   onAudioLevel,
+  onError,
 }: {
   language?: string;
   onTranscript: (text: string) => void;
   /** When set, relay ASR uses this stream instead of opening a second microphone. */
   sharedStream?: MediaStream | null;
   onAudioLevel?: (level: number) => void;
+  /** Called once per recording when the explicitly selected Gemini relay fails. */
+  onError?: (message: string) => void;
 }) {
   const connectorRef = useRef<RelayConnector<Record<string, unknown>> | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
@@ -59,6 +65,8 @@ export function useRelayAsrInput({
   const sessionBufferRef = useRef("");
   const onTranscriptRef = useRef(onTranscript);
   const onAudioLevelRef = useRef(onAudioLevel);
+  const onErrorRef = useRef(onError);
+  const errorReportedRef = useRef(false);
   const sharedStreamRef = useRef(sharedStream);
   const ownsMicStreamRef = useRef(true);
   const pendingAudioRef = useRef<string[]>([]);
@@ -67,8 +75,9 @@ export function useRelayAsrInput({
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
     onAudioLevelRef.current = onAudioLevel;
+    onErrorRef.current = onError;
     sharedStreamRef.current = sharedStream;
-  }, [onTranscript, onAudioLevel, sharedStream]);
+  }, [onTranscript, onAudioLevel, onError, sharedStream]);
 
   const cleanupMic = useCallback(() => {
     workletRef.current?.disconnect();
@@ -181,6 +190,7 @@ export function useRelayAsrInput({
       if (!relayAsrAvailable() || listeningRef.current) return false;
 
       stop();
+      errorReportedRef.current = false;
       baseTextRef.current = baseText.trim();
       sessionBufferRef.current = "";
       pendingAudioRef.current = [];
@@ -200,6 +210,12 @@ export function useRelayAsrInput({
           .filter(Boolean)
           .join(" ");
         onTranscriptRef.current(merged);
+      };
+
+      const reportError = (message: string) => {
+        if (!isGeminiVoiceSelected() || errorReportedRef.current) return;
+        errorReportedRef.current = true;
+        onErrorRef.current?.(message);
       };
 
       let committedSnapshot = "";
@@ -254,12 +270,19 @@ export function useRelayAsrInput({
             }
           } else if (msg.type === "disconnected") {
             if (listeningRef.current && activeConnector.canFailover) {
-              void activeConnector.failover("mic test ASR disconnected");
+              void activeConnector.failover("mic test ASR disconnected").catch(() => {
+                // onPermanentFailure already surfaces the terminal error.
+              });
             }
+          } else if (msg.type === "error" && typeof msg.message === "string") {
+            reportError(msg.message);
           }
         },
-        onPermanentFailure: () => {
-          if (listeningRef.current) stop();
+        onPermanentFailure: (error) => {
+          if (listeningRef.current) {
+            reportError(error.message);
+            stop();
+          }
         },
       });
 

@@ -3,6 +3,7 @@
 import { useRelayAsrInput } from "@/hooks/use-relay-asr-input";
 import { useToast } from "@/hooks/use-toast";
 import { micLevelForDisplay } from "@/lib/audio-level-display";
+import { isGeminiVoiceSelected } from "@/lib/voice/relay-routing";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type SpeechRecognitionInstance = {
@@ -74,11 +75,20 @@ export function usePrepVoiceCapture({
   const levelCtxRef = useRef<AudioContext | null>(null);
   const levelAnimRef = useRef<number | null>(null);
   const usesRelayRef = useRef(false);
+  const stopPromiseRef = useRef<Promise<PrepVoiceRecording | null> | null>(null);
 
   const relay = useRelayAsrInput({
     language,
     onTranscript: (text) => onTranscriptRef.current(text),
     onAudioLevel: setAudioLevel,
+    onError: (message) => {
+      toast({
+        title: "Gemini Live voice unavailable",
+        description: `${message}. Browser speech recognition fallback is disabled.`,
+        variant: "destructive",
+      });
+      if (isGeminiVoiceSelected() && listeningRef.current) void stop().catch(() => {});
+    },
   });
 
   useEffect(() => {
@@ -177,18 +187,25 @@ export function usePrepVoiceCapture({
   );
 
   const stop = useCallback(
-    async (options?: { notify?: boolean }): Promise<PrepVoiceRecording | null> => {
-      listeningRef.current = false;
-      setListening(false);
-      setAudioLevel(0);
-      stopLevelMeter();
-      stopTimer();
-      relay.stop();
-      stopBrowserAsr();
-      const recording = await finishRecording(options?.notify ?? true);
-      releaseStream();
-      setElapsedMs(0);
-      return recording;
+    (options?: { notify?: boolean }): Promise<PrepVoiceRecording | null> => {
+      if (stopPromiseRef.current) return stopPromiseRef.current;
+      const run = async (): Promise<PrepVoiceRecording | null> => {
+        listeningRef.current = false;
+        setListening(false);
+        setAudioLevel(0);
+        stopLevelMeter();
+        stopTimer();
+        relay.stop();
+        stopBrowserAsr();
+        const recording = await finishRecording(options?.notify ?? true);
+        releaseStream();
+        setElapsedMs(0);
+        return recording;
+      };
+      stopPromiseRef.current = run().finally(() => {
+        stopPromiseRef.current = null;
+      });
+      return stopPromiseRef.current;
     },
     [
     finishRecording,
@@ -298,6 +315,10 @@ export function usePrepVoiceCapture({
           const ok = await relay.start(baseTextRef.current, stream);
           if (ok) {
             usesRelayRef.current = true;
+          } else if (isGeminiVoiceSelected()) {
+            // The relay hook already reported why; never switch to browser (cloud) recognition.
+            usesRelayRef.current = false;
+            await stop();
           } else {
             usesRelayRef.current = false;
             toast({
@@ -324,7 +345,7 @@ export function usePrepVoiceCapture({
 
   useEffect(() => {
     return () => {
-      void stop();
+      void stop().catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup on unmount only
   }, []);

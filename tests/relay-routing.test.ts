@@ -383,3 +383,81 @@ test("RelayConnector reports permanent failure after all relay targets fail", as
   await assert.rejects(connectPromise);
   assert.ok(permanentFailure);
 });
+
+test("A ready Gemini mic test recovers on upstream-initiated close and reports terminal failure", async () => {
+  const sockets: FakeSocket[] = [];
+  const closeReasons: string[] = [];
+  const connector = new RelayConnector<Record<string, unknown>>({
+    targets: [{ kind: "gemini", url: "ws://localhost:8768" }],
+    reconnectAttempts: 1,
+    reconnectDelayMs: 1,
+    readyTimeoutMs: 20,
+    buildInitMessage: () => ({ type: "mic_test" }),
+    createSocket: (url) => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    onJsonMessage: () => {},
+    onPermanentFailure: (error) => { closeReasons.push(error.message); },
+  });
+
+  const connectPromise = connector.connect();
+  sockets[0].emitOpen();
+  await flush();
+  assert.deepEqual(JSON.parse(sockets[0].sent[0]), { type: "mic_test" });
+  sockets[0].emitJson({ type: "ready" });
+  await connectPromise;
+  assert.equal(connector.isReady, true);
+
+  // The relay sends a notice then closes the failed mic-test socket. With no
+  // fallback candidate, recovery must retry the same target, not wait forever.
+  sockets[0].emitJson({ type: "disconnected" });
+  sockets[0].emitClose();
+  await waitFor(() => sockets.length === 2);
+  assert.equal(sockets[1].url, "ws://localhost:8768");
+  sockets[1].emitClose();
+
+  await waitFor(() => closeReasons.length === 1);
+  assert.match(closeReasons[0], /no alternative targets/);
+  assert.equal(connector.isReady, false);
+});
+
+test("Gemini Live is only a target when explicitly selected, with no local fallback", () => {
+  const selected = buildRelayTargets({
+    language: "en",
+    primaryPreference: "gemini",
+    geminiRelayUrl: "ws://127.0.0.1:8868",
+    voiceRelayUrl: "ws://localhost:8766",
+  });
+  assert.deepEqual(selected, [{ kind: "gemini", url: "ws://127.0.0.1:8868" }]);
+
+  const local = buildRelayTargets({
+    language: "en",
+    primaryPreference: "voice",
+    geminiRelayUrl: "ws://127.0.0.1:8868",
+  });
+  assert.equal(local.some((target) => target.kind === "gemini"), false);
+});
+
+test("Gemini Live relay URL defaults to a local port or a same-origin path", () => {
+  assert.equal(resolveRelayPrimaryPreference("GEMINI"), "gemini");
+  assert.equal(
+    buildRelayTargets({
+      language: "en",
+      primaryPreference: "gemini",
+      browserProtocol: "http:",
+      browserHost: "localhost:3000",
+    })[0].url,
+    "ws://localhost:8768/ws/gemini-live",
+  );
+  assert.equal(
+    buildRelayTargets({
+      language: "en",
+      primaryPreference: "gemini",
+      browserProtocol: "https:",
+      browserHost: "aural-ai.com",
+    })[0].url,
+    "wss://aural-ai.com/ws/gemini-live",
+  );
+});
