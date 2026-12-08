@@ -52,6 +52,11 @@
   <b><a href="#自托管">自托管指南 &darr;</a></b>
 </p>
 
+<p align="center">
+  <a href="https://socialistic.ai/zh/skill/aural-oss-d6b395?utm_source=github&utm_medium=readme&utm_campaign=20261204-niche-ai-sim-tools&utm_content=badge"><img src="https://socialistic.ai/api/embed/aural-oss-d6b395?lang=zh" alt="在 Socialistic 上在线试用 aural-oss" /></a><br/>
+  <b><a href="https://socialistic.ai/zh/skill/aural-oss-d6b395?utm_source=github&utm_medium=readme&utm_campaign=20261204-niche-ai-sim-tools&utm_content=hyperlink">在线试用 AI 访谈与模拟面试 &rarr;</a></b>
+</p>
+
 ---
 
 ## 核心能力

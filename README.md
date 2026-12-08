@@ -56,6 +56,13 @@
   </b>
 </p>
 
+<p align="center">
+  <a href="https://socialistic.ai/en/skill/aural-oss-d6b395?utm_source=github&utm_medium=readme&utm_campaign=20261204-niche-ai-sim-tools&utm_content=badge"><img src="https://socialistic.ai/api/embed/aural-oss-d6b395?lang=en" alt="Try aural-oss on Socialistic" /></a><br/>
+  <b>
+    <a href="https://socialistic.ai/en/skill/aural-oss-d6b395?utm_source=github&utm_medium=readme&utm_campaign=20261204-niche-ai-sim-tools&utm_content=hyperlink">Try the interview &amp; practice simulation online &rarr;</a>
+  </b>
+</p>
+
 ---
 
 ### Key Capabilities
